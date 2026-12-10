@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filemind orb playground</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box} html,body,#root{height:100%;margin:0}
+  body{background:#02060a;color:#ece9e2;font:14px/1.5 system-ui,sans-serif}
+  .app{display:grid;grid-template-columns:1fr 300px;height:100%}
+  .stage{position:relative;min-width:0}
+  .panel{padding:16px;border-left:1px solid #1d252c;background:#070b0f;overflow:auto}
+  .panel h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8a9298;margin:18px 0 8px}
+  .row{display:flex;flex-wrap:wrap;gap:6px}
+  button,select{font:inherit;color:inherit;background:#10161b;border:1px solid #3b454d;border-radius:6px;padding:6px 10px;cursor:pointer}
+  button[aria-pressed=true]{background:#2a1c0e;border-color:#ff9a3c}
+  label{display:block;margin:8px 0;font-size:12px;color:#a9aeb2}
+  label span{float:right;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:#ff9a3c}
+  @media(max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:60% 40%}.panel{border-left:0;border-top:1px solid #1d252c}}
+</style></head>
+<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>
