@@ -1,4 +1,5 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod browsing;
 mod storage;
 
 #[tauri::command]
@@ -13,6 +14,9 @@ pub fn run() {
         .manage(storage::VaultService::default())
         .invoke_handler(tauri::generate_handler![
             greet,
+            browsing::get_filesystem_roots,
+            browsing::get_known_folders,
+            browsing::list_directory,
             storage::get_vault_snapshot,
             storage::register_file_vault,
             storage::scan_file_vault,

@@ -90,7 +90,19 @@ function FileVaultEjectDialog({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
       >
-        <p className="eyebrow">FILE VAULT / SAFE REMOVAL</p>
+        <div className="file-vault-eject-dialog__heading">
+          <span className={`file-vault-eject-dialog__symbol${failed ? " file-vault-eject-dialog__symbol--warning" : ""}`} aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M7 3.5h10v6H7zM9 9.5v4.2l3 2.2 3-2.2V9.5M12 15.9v4.6M9 20.5h6" />
+            </svg>
+          </span>
+          <div>
+            <p className="eyebrow">FILE VAULT / SAFE REMOVAL</p>
+            <span className={`file-vault-eject-dialog__state${failed ? " file-vault-eject-dialog__state--warning" : ""}`}>
+              {preparing ? "Preparing" : ejecting ? "In progress" : failed ? "Action needed" : "Ready"}
+            </span>
+          </div>
+        </div>
         <h2 id="file-vault-eject-title">
           {preparing
             ? "Preparing File Vault…"
@@ -107,11 +119,11 @@ function FileVaultEjectDialog({
         ) : failed ? (
           <p id="file-vault-eject-description" className="file-vault-eject-dialog__error" role="alert">
             {workflow.error}
+            <span>Windows kept the drive connected. Try Again to make another request, or Cancel to return to File Vault.</span>
           </p>
         ) : (
           <p id="file-vault-eject-description">
-            Filemind has finished its operations and released its access to the drive.
-            Are you ready to safely remove File Vault?
+            Filemind has finished its operations and released its access. Confirm to request safe removal from Windows.
           </p>
         )}
         {workflow.phase === "prepared" && (

@@ -3,6 +3,7 @@ import WorkspaceHeader from "./WorkspaceHeader";
 import HomeExperience from "./HomeExperience";
 import type { DestinationId } from "./NavigationDrawer";
 import FileVaultPanel from "./FileVaultPanel";
+import FilesystemBrowser from "./FilesystemBrowser";
 import type {
   EjectWorkflowSnapshot,
   ScanProgress,
@@ -24,14 +25,13 @@ const destinationTitles: Record<DestinationId, string> = {
   settings: "Settings",
 };
 
-const destinationStates: Record<Exclude<DestinationId, "home" | "files">, { title: string; detail: string }> = {
+const destinationStates: Record<Exclude<DestinationId, "home" | "files" | "this-pc">, { title: string; detail: string }> = {
   recent: { title: "Recent activity unavailable", detail: "Local file activity tracking has not been implemented." },
   starred: { title: "Starred files unavailable", detail: "Starred file support has not been implemented." },
   duplicates: { title: "Duplicate review unavailable", detail: "Duplicate detection has not been implemented." },
   photos: { title: "Photo review unavailable", detail: "Photo review has not been implemented." },
   deleted: { title: "File recovery unavailable", detail: "Recently deleted file recovery has not been implemented." },
   "file-vault": { title: "File Vault unavailable", detail: "Drive detection has not been implemented." },
-  "this-pc": { title: "Local browsing unavailable", detail: "This PC file browsing has not been implemented." },
   settings: { title: "Settings unavailable", detail: "Settings are not available in this build." },
 };
 
@@ -90,10 +90,26 @@ function Workspace({
       {!homeVisible && (
         <>
           <WorkspaceHeader title={destinationTitles[destination]} />
-          {destination === "files" ? (
-            <FileBrowser vault={vault} onSearch={onSearchVault} />
+          {destination === "files" || destination === "this-pc" ? (
+            <FilesystemBrowser />
           ) : destination === "file-vault" ? (
-            <FileVaultPanel snapshot={vault} busy={vaultBusy} scanning={vaultScanning} progress={vaultScanProgress} error={vaultError} onRegister={onRegisterVault} onScan={onScanVault} onCancelScan={onCancelVaultScan} onRefresh={onRefreshVault} />
+            <div className="vault-page">
+              <FileVaultPanel
+                snapshot={vault}
+                busy={vaultBusy}
+                scanning={vaultScanning}
+                progress={vaultScanProgress}
+                error={vaultError}
+                ejectWorkflow={vaultEjectWorkflow}
+                ejectWorkflowLoaded={vaultEjectWorkflowLoaded}
+                onPrepareEjectVault={onPrepareEjectVault}
+                onRegister={onRegisterVault}
+                onScan={onScanVault}
+                onCancelScan={onCancelVaultScan}
+                onRefresh={onRefreshVault}
+              />
+              {vault.connected && <FileBrowser vault={vault} onSearch={onSearchVault} />}
+            </div>
           ) : (
             <section className="destination-empty" aria-live="polite">
               <p className="eyebrow">UNAVAILABLE</p>
