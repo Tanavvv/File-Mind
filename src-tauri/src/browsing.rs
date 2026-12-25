@@ -30,6 +30,8 @@ pub struct DirectoryEntry {
     path: String,
     is_directory: bool,
     is_reparse_point: bool,
+    is_hidden: bool,
+    is_system: bool,
     extension: Option<String>,
     size: Option<u64>,
     modified_unix: Option<u64>,
@@ -77,7 +79,7 @@ pub fn get_known_folders() -> Result<Vec<FilesystemLocation>, String> {
 }
 
 #[tauri::command]
-pub fn list_directory(path: String) -> Result<DirectoryListing, String> {
+pub fn list_directory(path: String, show_hidden_system: bool) -> Result<DirectoryListing, String> {
     let requested_path = PathBuf::from(&path);
     validate_directory(&requested_path)?;
 
@@ -109,6 +111,10 @@ pub fn list_directory(path: String) -> Result<DirectoryListing, String> {
             }
         };
         let is_reparse_point = is_link_or_reparse_point(&metadata);
+        let (is_hidden, is_system) = hidden_system_attributes(&metadata);
+        if !show_hidden_system && (is_hidden || is_system) {
+            continue;
+        }
         let is_directory = metadata.is_dir();
         let is_file = metadata.is_file() && !is_reparse_point;
         listing_entries.push(DirectoryEntry {
@@ -116,6 +122,8 @@ pub fn list_directory(path: String) -> Result<DirectoryListing, String> {
             path: entry_path.to_string_lossy().into_owned(),
             is_directory,
             is_reparse_point,
+            is_hidden,
+            is_system,
             extension: if is_directory || is_reparse_point {
                 None
             } else {
@@ -157,11 +165,66 @@ pub fn list_directory(path: String) -> Result<DirectoryListing, String> {
     })
 }
 
+#[tauri::command]
+pub fn open_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let requested_path = PathBuf::from(&path);
+    validate_file(&requested_path)?;
+
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(path.clone(), None::<&str>)
+        .map_err(|error| {
+            format!(
+                "The system could not open {path} with its default application. Check its file association and access permissions: {error}"
+            )
+        })
+}
+
+fn validate_file(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("The requested file path must be absolute.".into());
+    }
+    validate_path_components(path)?;
+
+    let metadata = fs::symlink_metadata(path).map_err(|error| access_error(path, error))?;
+    if is_link_or_reparse_point(&metadata) {
+        return Err(format!(
+            "The requested file is a symbolic link or reparse point: {}",
+            path.display()
+        ));
+    }
+    if !metadata.is_file() {
+        return Err(format!(
+            "The requested path is not a regular file: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn validate_directory(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err("The requested directory path must be absolute.".into());
     }
+    validate_path_components(path)?;
 
+    let metadata = fs::symlink_metadata(path).map_err(|error| access_error(path, error))?;
+    if is_link_or_reparse_point(&metadata) {
+        return Err(format!(
+            "The requested directory is a symbolic link or reparse point: {}",
+            path.display()
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(format!(
+            "The requested path is not a directory: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn validate_path_components(path: &Path) -> Result<(), String> {
     let mut current = PathBuf::new();
     for component in path.components() {
         match component {
@@ -180,28 +243,14 @@ fn validate_directory(path: &Path) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
 
-    fn validate_path_component(path: &Path) -> Result<(), String> {
-        let metadata = fs::symlink_metadata(path).map_err(|error| access_error(path, error))?;
-        if is_link_or_reparse_point(&metadata) {
-            return Err(format!(
-                "The path contains a symbolic link or reparse point: {}",
-                path.display()
-            ));
-        }
-        Ok(())
-    }
-
+fn validate_path_component(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| access_error(path, error))?;
     if is_link_or_reparse_point(&metadata) {
         return Err(format!(
-            "The requested directory is a symbolic link or reparse point: {}",
-            path.display()
-        ));
-    }
-    if !metadata.is_dir() {
-        return Err(format!(
-            "The requested path is not a directory: {}",
+            "The path contains a symbolic link or reparse point: {}",
             path.display()
         ));
     }
@@ -225,17 +274,29 @@ fn breadcrumbs(path: &Path) -> Vec<DirectoryBreadcrumb> {
 
 fn access_error(path: &Path, error: io::Error) -> String {
     match error.kind() {
-        io::ErrorKind::NotFound => {
-            format!(
-                "The drive or directory is no longer available: {}",
-                path.display()
-            )
-        }
+        io::ErrorKind::NotFound => format!("The path is no longer available: {}", path.display()),
         io::ErrorKind::PermissionDenied => {
             format!("Access was denied for: {}", path.display())
         }
         _ => format!("Could not access {}: {error}", path.display()),
     }
+}
+
+#[cfg(windows)]
+fn hidden_system_attributes(metadata: &fs::Metadata) -> (bool, bool) {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
+
+    let attributes = metadata.file_attributes();
+    (
+        attributes & FILE_ATTRIBUTE_HIDDEN != 0,
+        attributes & FILE_ATTRIBUTE_SYSTEM != 0,
+    )
+}
+
+#[cfg(not(windows))]
+fn hidden_system_attributes(_metadata: &fs::Metadata) -> (bool, bool) {
+    (false, false)
 }
 
 #[cfg(windows)]
@@ -260,7 +321,8 @@ mod windows {
             DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
         },
         UI::Shell::{
-            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath,
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_Videos, SHGetKnownFolderPath,
         },
     };
 
@@ -334,6 +396,9 @@ mod windows {
             known_folder("known:desktop", "Desktop", &FOLDERID_Desktop),
             known_folder("known:downloads", "Downloads", &FOLDERID_Downloads),
             known_folder("known:documents", "Documents", &FOLDERID_Documents),
+            known_folder("known:music", "Music", &FOLDERID_Music),
+            known_folder("known:pictures", "Pictures", &FOLDERID_Pictures),
+            known_folder("known:videos", "Videos", &FOLDERID_Videos),
         ])
     }
 
@@ -428,7 +493,8 @@ mod tests {
         fs::write(child_directory.join("nested.txt"), b"nested").expect("create nested file");
         fs::write(root.join("note.txt"), b"hello").expect("create child file");
 
-        let listing = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let listing =
+            list_directory(root.to_string_lossy().into_owned(), false).expect("list directory");
         assert_eq!(listing.entries.len(), 2);
         assert_eq!(listing.entries[0].name, "Folder");
         assert!(listing.entries[0].is_directory);
@@ -447,18 +513,50 @@ mod tests {
     fn rejects_parent_segments_and_missing_directories() {
         let root = temporary_directory("validation");
         let parent_segment = root.join("..").join("outside");
-        let parent_error = match list_directory(parent_segment.to_string_lossy().into_owned()) {
-            Err(error) => error,
-            Ok(_) => panic!("parent traversal should fail"),
-        };
+        let parent_error =
+            match list_directory(parent_segment.to_string_lossy().into_owned(), false) {
+                Err(error) => error,
+                Ok(_) => panic!("parent traversal should fail"),
+            };
         assert!(parent_error.contains("Parent-directory"));
 
         let missing = root.join("missing");
-        let missing_error = match list_directory(missing.to_string_lossy().into_owned()) {
+        let missing_error = match list_directory(missing.to_string_lossy().into_owned(), false) {
             Err(error) => error,
             Ok(_) => panic!("missing directory should fail"),
         };
         assert!(missing_error.contains("no longer available"));
+        fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[test]
+    fn validates_regular_files_without_restricting_extensions() {
+        let root = temporary_directory("open-file");
+        let file = root.join("document.unregistered-extension");
+        fs::write(&file, b"unchanged").expect("create test file");
+
+        assert!(super::validate_file(&file).is_ok());
+        assert!(
+            super::validate_file(&root)
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        assert!(
+            super::validate_file(&root.join("missing.pdf"))
+                .unwrap_err()
+                .contains("no longer available")
+        );
+        assert!(
+            super::validate_file(std::path::Path::new("relative.txt"))
+                .unwrap_err()
+                .contains("absolute")
+        );
+        assert!(
+            super::validate_file(&root.join("..").join("outside.txt"))
+                .unwrap_err()
+                .contains("Parent-directory")
+        );
+
         fs::remove_dir_all(root).expect("remove temporary directory");
     }
 
@@ -479,19 +577,84 @@ mod tests {
             return;
         }
 
-        let listing = list_directory(root.to_string_lossy().into_owned()).expect("list directory");
+        let listing =
+            list_directory(root.to_string_lossy().into_owned(), false).expect("list directory");
         let link_entry = listing
             .entries
             .iter()
             .find(|entry| entry.name == "link")
             .expect("symlink appears in the listing");
         assert!(link_entry.is_reparse_point);
+        assert!(
+            super::validate_file(&link.join("linked-file.txt"))
+                .unwrap_err()
+                .contains("symbolic link or reparse point")
+        );
 
-        let link_error = match list_directory(link.to_string_lossy().into_owned()) {
+        let link_error = match list_directory(link.to_string_lossy().into_owned(), false) {
             Err(error) => error,
             Ok(_) => panic!("directory symlinks must not be followed"),
         };
         assert!(link_error.contains("symbolic link or reparse point"));
+        fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hides_hidden_and_system_entries_until_requested() {
+        use std::{os::windows::ffi::OsStrExt, path::Path};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
+        };
+
+        fn set_attributes(path: &Path, attributes: u32) {
+            let wide_path = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<_>>();
+            let result = unsafe { SetFileAttributesW(wide_path.as_ptr(), attributes) };
+            assert_ne!(result, 0, "set attributes on {}", path.display());
+        }
+
+        let root = temporary_directory("visibility");
+        let ordinary = root.join("desktop.ini");
+        let hidden = root.join("hidden.txt");
+        let system = root.join("system.txt");
+        fs::write(&ordinary, b"ordinary name").expect("create ordinary file");
+        fs::write(&hidden, b"hidden file").expect("create hidden file");
+        fs::write(&system, b"system file").expect("create system file");
+        set_attributes(&ordinary, FILE_ATTRIBUTE_NORMAL);
+        set_attributes(&hidden, FILE_ATTRIBUTE_HIDDEN);
+        set_attributes(&system, FILE_ATTRIBUTE_SYSTEM);
+
+        let default_listing =
+            list_directory(root.to_string_lossy().into_owned(), false).expect("list by default");
+        assert_eq!(default_listing.entries.len(), 1);
+        assert_eq!(default_listing.entries[0].name, "desktop.ini");
+        assert!(!default_listing.entries[0].is_hidden);
+        assert!(!default_listing.entries[0].is_system);
+
+        let complete_listing =
+            list_directory(root.to_string_lossy().into_owned(), true).expect("list all entries");
+        assert_eq!(complete_listing.entries.len(), 3);
+        let hidden_entry = complete_listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == "hidden.txt")
+            .expect("hidden entry appears when enabled");
+        let system_entry = complete_listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == "system.txt")
+            .expect("system entry appears when enabled");
+        assert!(hidden_entry.is_hidden);
+        assert!(!hidden_entry.is_system);
+        assert!(!system_entry.is_hidden);
+        assert!(system_entry.is_system);
+
+        set_attributes(&hidden, FILE_ATTRIBUTE_NORMAL);
+        set_attributes(&system, FILE_ATTRIBUTE_NORMAL);
         fs::remove_dir_all(root).expect("remove temporary directory");
     }
 
@@ -508,7 +671,19 @@ mod tests {
         }));
 
         let folders = super::get_known_folders().expect("resolve known folders");
-        assert_eq!(folders.len(), 3);
-        assert!(folders.iter().all(|folder| folder.path.is_some()));
+        assert_eq!(folders.len(), 6);
+        for id in ["known:music", "known:pictures", "known:videos"] {
+            assert!(folders.iter().any(|folder| folder.id == id));
+        }
+        for folder in folders.iter().filter(|folder| {
+            ["known:music", "known:pictures", "known:videos"].contains(&folder.id.as_str())
+        }) {
+            if folder.available {
+                list_directory(folder.path.clone().expect("available folder path"), false)
+                    .expect("navigate into available media known folder");
+            } else {
+                assert!(folder.error.is_some());
+            }
+        }
     }
 }
